@@ -49,10 +49,9 @@ export const SimulatorsCatalogView: React.FC<SimulatorsCatalogViewProps> = ({
               key={sim.id}
               className={`bg-slate-900 border rounded-xl p-5 flex flex-col justify-between shadow-xl transition ${
                 isAvailable
-                  ? 'border-teal-500/40 hover:border-teal-400/80 cursor-pointer'
+                  ? 'border-teal-500/40 hover:border-teal-400/80'
                   : 'border-slate-800 opacity-75'
               }`}
-              onClick={() => isAvailable && onSelectSimulator(sim.id)}
             >
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -92,7 +91,7 @@ export const SimulatorsCatalogView: React.FC<SimulatorsCatalogViewProps> = ({
                 </p>
               </div>
 
-              <div className="pt-4 mt-3 border-t border-slate-800 flex items-center justify-between">
+              <div className="pt-4 mt-3 border-t border-slate-800 flex items-center justify-between gap-2">
                 <span className="text-[11px] text-slate-500 font-mono">
                   {isAvailable
                     ? sim.id === 'caca-ao-erro'
@@ -104,7 +103,11 @@ export const SimulatorsCatalogView: React.FC<SimulatorsCatalogViewProps> = ({
                 </span>
 
                 {isAvailable ? (
-                  <button className="flex items-center space-x-1.5 px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-bold transition shadow">
+                  <button
+                    type="button"
+                    onClick={() => onSelectSimulator(sim.id)}
+                    className="flex items-center space-x-1.5 px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-bold transition shadow shrink-0"
+                  >
                     <span>{sim.hasChallenges === false ? 'Abrir Estação' : 'Entrar no Simulador'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>

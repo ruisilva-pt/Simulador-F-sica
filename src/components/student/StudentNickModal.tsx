@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { setStudentNick } from '../../utils/storage';
 import { User, ShieldCheck } from 'lucide-react';
 
@@ -20,6 +20,17 @@ export const StudentNickModal: React.FC<StudentNickModalProps> = ({
   const [nick, setNick] = useState<string>(currentNick || '');
   const [error, setError] = useState<string>('');
 
+  useEffect(() => {
+    if (!isOpen || !canClose || !onClose) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, canClose, onClose]);
+
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -34,14 +45,21 @@ export const StudentNickModal: React.FC<StudentNickModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="student-nick-title"
+    >
       <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl animate-in fade-in zoom-in-95 duration-200">
         <div className="flex items-center space-x-3 pb-3 border-b border-slate-800">
           <div className="p-2.5 rounded-xl bg-teal-500/10 text-teal-400 border border-teal-500/30">
             <User className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="text-base font-bold text-slate-100">Bem-vindo ao Laboratório de Física</h3>
+            <h3 id="student-nick-title" className="text-base font-bold text-slate-100">
+              Bem-vindo ao Laboratório de Física
+            </h3>
             <p className="text-xs text-slate-400">Escola Secundária Viriato • 12.º Ano</p>
           </div>
         </div>

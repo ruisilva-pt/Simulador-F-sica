@@ -7,13 +7,17 @@ import {
   exportChallengesJson,
   exportClassSubmissionsCsv,
   getClassSubmissions,
-  getTeacherPin,
   importChallengesJson,
   importStudentProgress,
   saveCustomChallenge,
-  setTeacherPin,
   toggleChallengeActive,
 } from '../../utils/storage';
+import {
+  clearProblemReports,
+  deleteProblemReport,
+  getProblemReports,
+  TeacherProblemReport,
+} from '../../utils/problemReports';
 import {
   clearTutorAnonymousStats,
   getTutorAnonymousStats,
@@ -40,6 +44,7 @@ import {
   FileSpreadsheet,
   MessageCircleQuestion,
   Printer,
+  Flag,
 } from 'lucide-react';
 import { TeacherWorksheetSection } from './TeacherWorksheetSection';
 
@@ -47,6 +52,8 @@ interface TeacherPortalProps {
   challenges: Challenge[];
   onRefreshChallenges: () => void;
   onExitTeacherMode: () => void;
+  teacherToken: string;
+  usesEnvPin: boolean;
 }
 
 type TeacherTab = 'turma' | 'solucoes' | 'criar' | 'fichas' | 'seguranca';
@@ -55,12 +62,15 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   challenges,
   onRefreshChallenges,
   onExitTeacherMode,
+  teacherToken,
+  usesEnvPin,
 }) => {
   const [activeTab, setActiveTab] = useState<TeacherTab>('turma');
 
-  // Submissões da turma
+  // Submissões da turma e registos de problemas reportados
   const [submissions, setSubmissions] = useState<ExportedStudentProgress[]>(getClassSubmissions());
   const [tutorStats, setTutorStats] = useState<TutorAnonymousStats>(getTutorAnonymousStats());
+  const [problemReports, setProblemReports] = useState<TeacherProblemReport[]>(getProblemReports());
   const [importInput, setImportInput] = useState<string>('');
   const [importFeedback, setImportFeedback] = useState<{ success: boolean; message: string } | null>(
     null
@@ -71,9 +81,13 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   const [sortAsc, setSortAsc] = useState<boolean>(false);
   const [filterSimulator, setFilterSimulator] = useState<string>('todos');
 
-  // PIN do Professor
+  // PIN do Professor (alteração validada no servidor)
+  const [currentPin, setCurrentPin] = useState<string>('');
   const [newPin, setNewPin] = useState<string>('');
+  const [confirmNewPin, setConfirmNewPin] = useState<string>('');
   const [pinChangeMsg, setPinChangeMsg] = useState<string>('');
+  const [pinChangeIsError, setPinChangeIsError] = useState<boolean>(false);
+  const [isChangingPin, setIsChangingPin] = useState<boolean>(false);
 
   // Formulário de Criação / Edição de Desafio
   const [editingChallengeId, setEditingChallengeId] = useState<string | null>(null);
@@ -133,16 +147,62 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  // Alterar PIN
-  const handleChangePin = (e: React.FormEvent) => {
+  // Alterar PIN no servidor
+  const handleChangePin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPin.trim().length >= 4) {
-      setTeacherPin(newPin.trim());
-      setPinChangeMsg('PIN atualizado com sucesso!');
+    if (isChangingPin || usesEnvPin) return;
+
+    const cleanCurrent = currentPin.trim();
+    const cleanNew = newPin.trim();
+    const cleanConfirm = confirmNewPin.trim();
+
+    if (!cleanCurrent) {
+      setPinChangeIsError(true);
+      setPinChangeMsg('Introduz o PIN atual.');
+      return;
+    }
+    if (cleanNew.length < 6) {
+      setPinChangeIsError(true);
+      setPinChangeMsg('O novo PIN deve conter pelo menos 6 caracteres.');
+      return;
+    }
+    if (cleanNew !== cleanConfirm) {
+      setPinChangeIsError(true);
+      setPinChangeMsg('Os campos do novo PIN não coincidem.');
+      return;
+    }
+
+    setIsChangingPin(true);
+    setPinChangeMsg('');
+    try {
+      const res = await fetch('/api/professor/change-pin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${teacherToken}`,
+        },
+        body: JSON.stringify({
+          currentPin: cleanCurrent,
+          newPin: cleanNew,
+        }),
+      });
+      const data = (await res.json()) as { success?: boolean; error?: string };
+      if (!res.ok || !data.success) {
+        setPinChangeIsError(true);
+        setPinChangeMsg(data.error || 'Não foi possível atualizar o PIN.');
+        return;
+      }
+
+      setPinChangeIsError(false);
+      setPinChangeMsg('PIN atualizado com sucesso no servidor!');
+      setCurrentPin('');
       setNewPin('');
-      setTimeout(() => setPinChangeMsg(''), 3000);
-    } else {
-      setPinChangeMsg('O PIN deve conter pelo menos 4 caracteres.');
+      setConfirmNewPin('');
+    } catch {
+      setPinChangeIsError(true);
+      setPinChangeMsg('Erro de ligação ao servidor ao atualizar o PIN.');
+    } finally {
+      setIsChangingPin(false);
     }
   };
 
@@ -334,10 +394,9 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
       <div className="print:hidden flex items-start space-x-3 p-3.5 rounded-xl bg-sky-950/40 border border-sky-500/30 text-sky-200 text-xs">
         <ShieldAlert className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
         <div>
-          <span className="font-bold">Aviso Pedagógico de Separação de Vistas:</span> O PIN serve
-          apenas para separar o ambiente de trabalho do professor das vistas dos alunos na sala de
-          aula (evitando a revelação acidental de soluções no projetor). Os dados permanecem guardados
-          localmente no navegador deste dispositivo.
+          <span className="font-bold">Aviso Pedagógico de Separação de Vistas:</span> O PIN é
+          validado no servidor e a sessão fica apenas em memória enquanto a página está aberta,
+          separando o ambiente do professor das vistas dos alunos na sala de aula.
         </div>
       </div>
 
@@ -528,54 +587,58 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                 <table className="w-full text-left font-mono text-xs text-slate-300">
                   <thead className="bg-slate-950 text-slate-400 uppercase text-[10px] border-b border-slate-800">
                     <tr>
-                      <th
-                        className="py-2.5 px-3 cursor-pointer hover:text-white"
-                        onClick={() => {
-                          setSortBy('nick');
-                          setSortAsc(!sortAsc);
-                        }}
-                      >
-                        <div className="flex items-center space-x-1">
+                      <th className="py-2.5 px-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSortBy('nick');
+                            setSortAsc(!sortAsc);
+                          }}
+                          className="flex items-center space-x-1 hover:text-white uppercase"
+                        >
                           <span>Aluno / Alcunha</span>
                           <ArrowUpDown className="w-3 h-3" />
-                        </div>
+                        </button>
                       </th>
                       <th className="py-2.5 px-3">Simuladores</th>
-                      <th
-                        className="py-2.5 px-3 cursor-pointer hover:text-white"
-                        onClick={() => {
-                          setSortBy('completed');
-                          setSortAsc(!sortAsc);
-                        }}
-                      >
-                        <div className="flex items-center space-x-1">
+                      <th className="py-2.5 px-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSortBy('completed');
+                            setSortAsc(!sortAsc);
+                          }}
+                          className="flex items-center space-x-1 hover:text-white uppercase"
+                        >
                           <span>Desafios Concluídos</span>
                           <ArrowUpDown className="w-3 h-3" />
-                        </div>
+                        </button>
                       </th>
-                      <th
-                        className="py-2.5 px-3 cursor-pointer hover:text-white"
-                        onClick={() => {
-                          setSortBy('attempts');
-                          setSortAsc(!sortAsc);
-                        }}
-                      >
-                        <div className="flex items-center space-x-1">
+                      <th className="py-2.5 px-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSortBy('attempts');
+                            setSortAsc(!sortAsc);
+                          }}
+                          className="flex items-center space-x-1 hover:text-white uppercase"
+                        >
                           <span>Tentativas Médias</span>
                           <ArrowUpDown className="w-3 h-3" />
-                        </div>
+                        </button>
                       </th>
-                      <th
-                        className="py-2.5 px-3 cursor-pointer hover:text-white"
-                        onClick={() => {
-                          setSortBy('successRate');
-                          setSortAsc(!sortAsc);
-                        }}
-                      >
-                        <div className="flex items-center space-x-1">
+                      <th className="py-2.5 px-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSortBy('successRate');
+                            setSortAsc(!sortAsc);
+                          }}
+                          className="flex items-center space-x-1 hover:text-white uppercase"
+                        >
                           <span>Taxa de Sucesso</span>
                           <ArrowUpDown className="w-3 h-3" />
-                        </div>
+                        </button>
                       </th>
                       <th className="py-2.5 px-3">Data de Submissão</th>
                     </tr>
@@ -718,6 +781,76 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                 )}
               </div>
             </div>
+          </div>
+
+          {/* Problemas Reportados pelos Alunos (Galileu e Caça ao Erro) */}
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+              <div>
+                <h3 className="text-sm font-bold text-slate-100 flex items-center space-x-2">
+                  <Flag className="w-4 h-4 text-amber-400" />
+                  <span>Problemas Reportados ao Professor ({problemReports.length})</span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Registos guardados apenas neste navegador com o texto da resposta, a estação e a data, sem dados pessoais.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      'Tem a certeza de que pretende apagar todos os problemas reportados neste dispositivo?'
+                    )
+                  ) {
+                    setProblemReports(clearProblemReports());
+                  }
+                }}
+                disabled={problemReports.length === 0}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold transition disabled:opacity-40"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                <span>Limpar registos</span>
+              </button>
+            </div>
+
+            {problemReports.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500 font-mono">
+                Ainda não foram reportados problemas pelos alunos neste dispositivo.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {problemReports.map((report) => (
+                  <div
+                    key={report.id}
+                    className="bg-slate-950/70 border border-slate-800 rounded-lg p-3.5 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded">
+                          {report.station}
+                        </span>
+                        <span className="font-mono text-slate-400">
+                          {new Date(report.reportedAt).toLocaleString('pt-PT')}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setProblemReports(deleteProblemReport(report.id))}
+                        className="p-1.5 bg-slate-900 hover:bg-rose-950/60 text-slate-400 hover:text-rose-300 rounded border border-slate-800 transition"
+                        title="Remover registo"
+                        aria-label="Remover registo reportado"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-200 whitespace-pre-wrap leading-relaxed">
+                      {report.responseText}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1276,33 +1409,93 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
             <span>Configuração do PIN de Acesso</span>
           </h3>
           <p className="text-xs text-slate-400 leading-relaxed">
-            O PIN é guardado no armazenamento local deste computador e serve para impedir a visualização acidental das soluções pelos alunos durante as aulas ou projeções.
+            O PIN é validado no servidor com resumo criptográfico seguro e a sessão fica apenas em
+            memória durante a utilização da página.
           </p>
 
-          <form onSubmit={handleChangePin} className="space-y-3 pt-2">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-300">Novo PIN do Professor</label>
-              <input
-                type="password"
-                maxLength={8}
-                placeholder="Introduz pelo menos 4 dígitos..."
-                value={newPin}
-                onChange={(e) => setNewPin(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono tracking-widest focus:outline-none focus:border-amber-500"
-              />
+          {usesEnvPin ? (
+            <div className="p-3.5 rounded-lg bg-sky-950/40 border border-sky-500/30 text-xs text-sky-200 leading-relaxed">
+              O PIN atual é definido pela variável secreta <span className="font-mono font-bold">PROFESSOR_PIN</span> no servidor. Para o alterar, atualiza essa variável no ambiente de execução do servidor.
             </div>
+          ) : (
+            <form onSubmit={(e) => void handleChangePin(e)} className="space-y-3 pt-2">
+              <div className="space-y-1">
+                <label htmlFor="portal-current-pin" className="text-xs font-semibold text-slate-300">
+                  PIN atual
+                </label>
+                <input
+                  id="portal-current-pin"
+                  type="password"
+                  maxLength={64}
+                  autoComplete="current-password"
+                  placeholder="Introduz o PIN atual..."
+                  value={currentPin}
+                  onChange={(e) => {
+                    setCurrentPin(e.target.value);
+                    setPinChangeMsg('');
+                  }}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono tracking-widest focus:border-amber-500"
+                />
+              </div>
 
-            {pinChangeMsg && (
-              <div className="text-xs font-mono text-amber-400">{pinChangeMsg}</div>
-            )}
+              <div className="space-y-1">
+                <label htmlFor="portal-new-pin" className="text-xs font-semibold text-slate-300">
+                  Novo PIN do Professor (mínimo 6 caracteres)
+                </label>
+                <input
+                  id="portal-new-pin"
+                  type="password"
+                  maxLength={64}
+                  autoComplete="new-password"
+                  placeholder="Pelo menos 6 caracteres..."
+                  value={newPin}
+                  onChange={(e) => {
+                    setNewPin(e.target.value);
+                    setPinChangeMsg('');
+                  }}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono tracking-widest focus:border-amber-500"
+                />
+              </div>
 
-            <button
-              type="submit"
-              className="px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold transition shadow"
-            >
-              Guardar Novo PIN
-            </button>
-          </form>
+              <div className="space-y-1">
+                <label htmlFor="portal-confirm-pin" className="text-xs font-semibold text-slate-300">
+                  Confirmar novo PIN
+                </label>
+                <input
+                  id="portal-confirm-pin"
+                  type="password"
+                  maxLength={64}
+                  autoComplete="new-password"
+                  placeholder="Repete o novo PIN..."
+                  value={confirmNewPin}
+                  onChange={(e) => {
+                    setConfirmNewPin(e.target.value);
+                    setPinChangeMsg('');
+                  }}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono tracking-widest focus:border-amber-500"
+                />
+              </div>
+
+              {pinChangeMsg && (
+                <div
+                  role="status"
+                  className={`text-xs font-mono ${
+                    pinChangeIsError ? 'text-rose-400' : 'text-emerald-400'
+                  }`}
+                >
+                  {pinChangeMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isChangingPin}
+                className="px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold transition shadow disabled:opacity-50"
+              >
+                {isChangingPin ? 'A guardar...' : 'Guardar Novo PIN'}
+              </button>
+            </form>
+          )}
         </div>
       )}
     </div>

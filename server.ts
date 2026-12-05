@@ -1,11 +1,14 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { Request, Response } from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, LiveServerMessage, Modality, ThinkingLevel } from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
 import { TUTOR_SYSTEM_INSTRUCTION } from './src/config/tutorSocratic.ts';
+import { redactPersonalData } from './src/utils/piiFilter.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -147,9 +150,288 @@ async function generateTutorReplyWithModel(
   return text;
 }
 
+const PIN_MIN_LENGTH = 6;
+const PIN_MAX_LENGTH = 64;
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const PROFESSOR_PIN_STORE_PATH = path.join(os.tmpdir(), 'esv-physics-professor-pin.json');
+
+interface PinHashRecord {
+  salt: string;
+  hash: string;
+  updatedAt: string;
+}
+
+function hashPin(pin: string, salt?: string): PinHashRecord {
+  const usedSalt = salt || crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(pin, usedSalt, 64).toString('hex');
+  return {
+    salt: usedSalt,
+    hash: derived,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function verifyPinAgainstRecord(pin: string, record: PinHashRecord): boolean {
+  try {
+    const derived = crypto.scryptSync(pin, record.salt, 64);
+    const expected = Buffer.from(record.hash, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function loadClaimedPinRecord(): PinHashRecord | null {
+  try {
+    if (!fs.existsSync(PROFESSOR_PIN_STORE_PATH)) return null;
+    const raw = fs.readFileSync(PROFESSOR_PIN_STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<PinHashRecord>;
+    if (
+      parsed &&
+      typeof parsed.salt === 'string' &&
+      typeof parsed.hash === 'string' &&
+      parsed.salt.length >= 16 &&
+      parsed.hash.length >= 64
+    ) {
+      return {
+        salt: parsed.salt,
+        hash: parsed.hash,
+        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveClaimedPinRecord(record: PinHashRecord): void {
+  fs.writeFileSync(PROFESSOR_PIN_STORE_PATH, JSON.stringify(record), {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+}
+
+let claimedPinRecord: PinHashRecord | null = loadClaimedPinRecord();
+let cachedEnvPinValue = '';
+let cachedEnvPinRecord: PinHashRecord | null = null;
+
+function getEnvPinRecord(): PinHashRecord | null {
+  const envPin = (process.env.PROFESSOR_PIN || '').trim();
+  if (!envPin) {
+    cachedEnvPinValue = '';
+    cachedEnvPinRecord = null;
+    return null;
+  }
+  if (envPin !== cachedEnvPinValue || !cachedEnvPinRecord) {
+    cachedEnvPinValue = envPin;
+    cachedEnvPinRecord = hashPin(envPin);
+  }
+  return cachedEnvPinRecord;
+}
+
+// Sessões de professor estritamente em memória (nunca gravadas em disco nem localStorage)
+const teacherSessions = new Map<string, { createdAt: number; expiresAt: number }>();
+const failedPinAttempts = new Map<string, { count: number; lockUntil: number }>();
+
+function pruneExpiredSessions(): void {
+  const now = Date.now();
+  for (const [token, session] of teacherSessions.entries()) {
+    if (now >= session.expiresAt) {
+      teacherSessions.delete(token);
+    }
+  }
+}
+
+function createTeacherSession(): string {
+  pruneExpiredSessions();
+  const token = crypto.randomBytes(32).toString('hex');
+  const now = Date.now();
+  teacherSessions.set(token, {
+    createdAt: now,
+    expiresAt: now + SESSION_TTL_MS,
+  });
+  return token;
+}
+
+function extractBearerToken(req: Request): string | null {
+  const auth = req.headers.authorization;
+  if (!auth || typeof auth !== 'string') return null;
+  const match = auth.match(/^Bearer\s+([a-f0-9]{32,128})$/i);
+  return match ? match[1] : null;
+}
+
+function validateTeacherSession(req: Request): string | null {
+  pruneExpiredSessions();
+  const token = extractBearerToken(req);
+  if (!token) return null;
+  const session = teacherSessions.get(token);
+  if (!session || Date.now() >= session.expiresAt) {
+    teacherSessions.delete(token);
+    return null;
+  }
+  return token;
+}
+
+function getClientKey(req: Request): string {
+  return req.ip || req.socket.remoteAddress || 'local';
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/professor/status', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const envRecord = getEnvPinRecord();
+    res.json({
+      isPinConfigured: Boolean(envRecord || claimedPinRecord),
+      usesEnvPin: Boolean(envRecord),
+      minLength: PIN_MIN_LENGTH,
+    });
+  });
+
+  app.post('/api/professor/setup', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const envRecord = getEnvPinRecord();
+    if (envRecord || claimedPinRecord) {
+      res.status(409).json({
+        error: 'O PIN do Modo Professor já está configurado.',
+        code: 'PIN_ALREADY_CONFIGURED',
+      });
+      return;
+    }
+
+    const body = req.body as { pin?: unknown };
+    const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
+    if (pin.length < PIN_MIN_LENGTH || pin.length > PIN_MAX_LENGTH) {
+      res.status(400).json({
+        error: `O PIN deve ter entre ${PIN_MIN_LENGTH} e ${PIN_MAX_LENGTH} caracteres.`,
+        code: 'INVALID_PIN_LENGTH',
+      });
+      return;
+    }
+
+    const record = hashPin(pin);
+    saveClaimedPinRecord(record);
+    claimedPinRecord = record;
+
+    const token = createTeacherSession();
+    res.status(201).json({
+      token,
+      usesEnvPin: false,
+    });
+  });
+
+  app.post('/api/professor/login', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const clientKey = getClientKey(req);
+    const now = Date.now();
+    const rateEntry = failedPinAttempts.get(clientKey);
+    if (rateEntry && now < rateEntry.lockUntil) {
+      const waitSeconds = Math.ceil((rateEntry.lockUntil - now) / 1000);
+      res.status(429).json({
+        error: `Demasiadas tentativas falhadas. Aguarda ${waitSeconds} s antes de tentar novamente.`,
+        code: 'TOO_MANY_ATTEMPTS',
+      });
+      return;
+    }
+
+    const envRecord = getEnvPinRecord();
+    const activeRecord = envRecord || claimedPinRecord;
+    if (!activeRecord) {
+      res.status(409).json({
+        error: 'O PIN do professor ainda não foi definido.',
+        code: 'PIN_NOT_CONFIGURED',
+      });
+      return;
+    }
+
+    const body = req.body as { pin?: unknown };
+    const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
+    if (!pin || !verifyPinAgainstRecord(pin, activeRecord)) {
+      const nextCount = (rateEntry && now >= rateEntry.lockUntil ? 0 : rateEntry?.count ?? 0) + 1;
+      failedPinAttempts.set(clientKey, {
+        count: nextCount,
+        lockUntil: nextCount >= 5 ? now + 30_000 : 0,
+      });
+      res.status(401).json({
+        error: 'PIN incorreto. Tenta novamente.',
+        code: 'INVALID_PIN',
+      });
+      return;
+    }
+
+    failedPinAttempts.delete(clientKey);
+    const token = createTeacherSession();
+    res.json({
+      token,
+      usesEnvPin: Boolean(envRecord),
+    });
+  });
+
+  app.get('/api/professor/session', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const token = validateTeacherSession(req);
+    if (!token) {
+      res.status(401).json({ valid: false });
+      return;
+    }
+    res.json({
+      valid: true,
+      usesEnvPin: Boolean(getEnvPinRecord()),
+    });
+  });
+
+  app.post('/api/professor/change-pin', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const token = validateTeacherSession(req);
+    if (!token) {
+      res.status(401).json({ error: 'Sessão de professor expirada ou inválida.' });
+      return;
+    }
+
+    if (getEnvPinRecord()) {
+      res.status(400).json({
+        error:
+          'O PIN é gerido pela variável de ambiente PROFESSOR_PIN do servidor e não pode ser alterado nesta página.',
+        code: 'MANAGED_BY_ENV',
+      });
+      return;
+    }
+
+    const body = req.body as { currentPin?: unknown; newPin?: unknown };
+    const currentPin = typeof body.currentPin === 'string' ? body.currentPin.trim() : '';
+    const newPin = typeof body.newPin === 'string' ? body.newPin.trim() : '';
+
+    if (!claimedPinRecord || !verifyPinAgainstRecord(currentPin, claimedPinRecord)) {
+      res.status(401).json({ error: 'O PIN atual está incorreto.' });
+      return;
+    }
+
+    if (newPin.length < PIN_MIN_LENGTH || newPin.length > PIN_MAX_LENGTH) {
+      res.status(400).json({
+        error: `O novo PIN deve ter entre ${PIN_MIN_LENGTH} e ${PIN_MAX_LENGTH} caracteres.`,
+      });
+      return;
+    }
+
+    const updatedRecord = hashPin(newPin);
+    saveClaimedPinRecord(updatedRecord);
+    claimedPinRecord = updatedRecord;
+
+    res.json({ success: true });
+  });
+
+  app.post('/api/professor/logout', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const token = extractBearerToken(req);
+    if (token) {
+      teacherSessions.delete(token);
+    }
+    res.json({ success: true });
+  });
 
   app.post('/api/tts', async (req, res) => {
     const body = req.body as {
@@ -237,10 +519,14 @@ async function startServer() {
         (m): m is { role: unknown; text: unknown } =>
           !!m && typeof m === 'object' && 'role' in m && 'text' in m
       )
-      .map((m): TutorTurnInput => ({
-        role: m.role === 'model' ? 'model' : 'user',
-        text: typeof m.text === 'string' ? m.text.trim().slice(0, 2000) : '',
-      }))
+      .map((m): TutorTurnInput => {
+        const rawText = typeof m.text === 'string' ? m.text.trim().slice(0, 2000) : '';
+        const role: 'user' | 'model' = m.role === 'model' ? 'model' : 'user';
+        return {
+          role,
+          text: role === 'user' ? redactPersonalData(rawText).redactedText : rawText,
+        };
+      })
       .filter((m) => m.text.length > 0)
       .slice(-24);
 

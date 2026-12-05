@@ -13,13 +13,19 @@ import { LaunchRecord } from '../types/physics';
 
 const STORAGE_KEYS = {
   STUDENT_NICK: 'esv_student_nick',
-  TEACHER_PIN: 'esv_teacher_pin',
   CUSTOM_CHALLENGES: 'esv_custom_challenges',
   DISABLED_CHALLENGES: 'esv_disabled_challenges',
   CHALLENGE_ATTEMPTS: 'esv_challenge_attempts',
   LAUNCH_RECORDS: 'esv_launch_records',
   CLASS_SUBMISSIONS: 'esv_class_submissions',
 };
+
+// Remover qualquer PIN antigo em texto limpo guardado anteriormente no navegador
+try {
+  localStorage.removeItem('esv_teacher_pin');
+} catch {
+  // Ignorar
+}
 
 // =================== ALUNO ===================
 
@@ -37,29 +43,6 @@ export function setStudentNick(nick: string): void {
   } catch (e) {
     console.error('Erro ao guardar alcunha:', e);
   }
-}
-
-// =================== PROFESSOR PIN ===================
-
-export function getTeacherPin(): string {
-  try {
-    return localStorage.getItem(STORAGE_KEYS.TEACHER_PIN) || '1234';
-  } catch {
-    return '1234';
-  }
-}
-
-export function setTeacherPin(newPin: string): void {
-  try {
-    localStorage.setItem(STORAGE_KEYS.TEACHER_PIN, newPin.trim());
-  } catch (e) {
-    console.error('Erro ao guardar PIN:', e);
-  }
-}
-
-export function verifyTeacherPin(enteredPin: string): boolean {
-  const currentPin = getTeacherPin();
-  return enteredPin.trim() === currentPin;
 }
 
 // =================== DESAFIOS ===================

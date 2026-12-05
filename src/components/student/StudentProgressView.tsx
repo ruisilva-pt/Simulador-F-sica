@@ -278,10 +278,11 @@ export const StudentProgressView: React.FC<StudentProgressViewProps> = ({
                       const isCompleted = att?.succeeded;
 
                       return (
-                        <div
+                        <button
                           key={ch.id}
+                          type="button"
                           onClick={() => onOpenChallenge(ch)}
-                          className={`p-3 rounded-lg border cursor-pointer transition flex items-center justify-between ${
+                          className={`w-full text-left p-3 rounded-lg border cursor-pointer transition flex items-center justify-between ${
                             isCompleted
                               ? 'bg-emerald-950/20 border-emerald-500/30 hover:border-emerald-500/60'
                               : att && att.attemptsCount > 0
@@ -318,7 +319,7 @@ export const StudentProgressView: React.FC<StudentProgressViewProps> = ({
                           <span className="text-xs text-teal-400 hover:underline shrink-0 ml-2">
                             Resolver →
                           </span>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>

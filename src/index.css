@@ -5,6 +5,166 @@
   body {
     overflow-x: hidden;
   }
+
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 3px solid #2dd4bf !important;
+    outline-offset: 2px !important;
+  }
+
+  html.high-contrast :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 3px solid #fde047 !important;
+    outline-offset: 2px !important;
+  }
+}
+
+/* Modo de Alto Contraste (Acessibilidade) */
+html.high-contrast,
+html.high-contrast body {
+  background-color: #000000 !important;
+  color: #ffffff !important;
+}
+
+html.high-contrast header,
+html.high-contrast footer,
+html.high-contrast main {
+  background-color: #000000 !important;
+  color: #ffffff !important;
+}
+
+html.high-contrast .bg-slate-950,
+html.high-contrast .bg-slate-950\/95,
+html.high-contrast .bg-slate-950\/90,
+html.high-contrast .bg-slate-950\/80,
+html.high-contrast .bg-slate-950\/70,
+html.high-contrast .bg-slate-950\/60,
+html.high-contrast .bg-slate-950\/50,
+html.high-contrast .bg-slate-900,
+html.high-contrast .bg-slate-900\/95,
+html.high-contrast .bg-slate-900\/90,
+html.high-contrast .bg-slate-900\/70,
+html.high-contrast .bg-slate-900\/60,
+html.high-contrast .bg-slate-800,
+html.high-contrast .bg-slate-800\/80 {
+  background-color: #000000 !important;
+  background-image: none !important;
+}
+
+html.high-contrast .bg-teal-950\/50,
+html.high-contrast .bg-teal-950\/60,
+html.high-contrast .bg-amber-950\/30,
+html.high-contrast .bg-amber-950\/35,
+html.high-contrast .bg-amber-950\/40,
+html.high-contrast .bg-amber-950\/50,
+html.high-contrast .bg-amber-950\/60,
+html.high-contrast .bg-sky-950\/40,
+html.high-contrast .bg-emerald-950\/20,
+html.high-contrast .bg-emerald-950\/40,
+html.high-contrast .bg-emerald-950\/50,
+html.high-contrast .bg-rose-950\/40,
+html.high-contrast .bg-rose-950\/50,
+html.high-contrast .bg-rose-950\/60 {
+  background-color: #0a0a0a !important;
+}
+
+html.high-contrast .text-slate-100,
+html.high-contrast .text-slate-200,
+html.high-contrast .text-slate-300,
+html.high-contrast .text-slate-400,
+html.high-contrast .text-slate-500 {
+  color: #ffffff !important;
+}
+
+html.high-contrast .text-teal-300,
+html.high-contrast .text-teal-400,
+html.high-contrast .text-teal-200,
+html.high-contrast .text-sky-300,
+html.high-contrast .text-sky-400,
+html.high-contrast .text-sky-200 {
+  color: #67e8f9 !important;
+}
+
+html.high-contrast .text-amber-100,
+html.high-contrast .text-amber-200,
+html.high-contrast .text-amber-300,
+html.high-contrast .text-amber-400 {
+  color: #fde047 !important;
+}
+
+html.high-contrast .text-emerald-100,
+html.high-contrast .text-emerald-200,
+html.high-contrast .text-emerald-300,
+html.high-contrast .text-emerald-400 {
+  color: #86efac !important;
+}
+
+html.high-contrast .text-rose-100,
+html.high-contrast .text-rose-200,
+html.high-contrast .text-rose-300,
+html.high-contrast .text-rose-400 {
+  color: #fda4af !important;
+}
+
+html.high-contrast .border-slate-800,
+html.high-contrast .border-slate-800\/80,
+html.high-contrast .border-slate-800\/60,
+html.high-contrast .border-slate-700,
+html.high-contrast .border-slate-900 {
+  border-color: #ffffff !important;
+}
+
+html.high-contrast .border-teal-500\/30,
+html.high-contrast .border-teal-500\/40,
+html.high-contrast .border-teal-500\/50,
+html.high-contrast .border-teal-400 {
+  border-color: #67e8f9 !important;
+}
+
+html.high-contrast .border-amber-500\/30,
+html.high-contrast .border-amber-500\/40,
+html.high-contrast .border-amber-500\/50,
+html.high-contrast .border-amber-600\/40 {
+  border-color: #fde047 !important;
+}
+
+html.high-contrast .border-emerald-500,
+html.high-contrast .border-emerald-500\/30,
+html.high-contrast .border-emerald-500\/40,
+html.high-contrast .border-emerald-500\/50 {
+  border-color: #86efac !important;
+}
+
+html.high-contrast .border-rose-500,
+html.high-contrast .border-rose-500\/40,
+html.high-contrast .border-rose-500\/50 {
+  border-color: #fda4af !important;
+}
+
+html.high-contrast button,
+html.high-contrast input,
+html.high-contrast select,
+html.high-contrast textarea {
+  border-width: 2px !important;
+}
+
+html.high-contrast button.bg-teal-600,
+html.high-contrast button.bg-sky-700,
+html.high-contrast button.bg-emerald-700,
+html.high-contrast button.bg-amber-600 {
+  background-color: #fde047 !important;
+  color: #000000 !important;
+  border-color: #ffffff !important;
+}
+
+html.high-contrast button.bg-teal-600 svg,
+html.high-contrast button.bg-sky-700 svg,
+html.high-contrast button.bg-emerald-700 svg,
+html.high-contrast button.bg-amber-600 svg {
+  color: #000000 !important;
+}
+
+html.high-contrast input::placeholder,
+html.high-contrast textarea::placeholder {
+  color: #cbd5e1 !important;
 }
 
 @keyframes floating {
